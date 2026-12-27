@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>College Savings Planner</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 880px; padding: 0 1rem; line-height: 1.55; color: #1a1515; }
+  h1 { margin-bottom: .25rem; }
+  .sub { color: #5b4f4f; margin-top: 0; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .9rem 1.2rem; margin: 1.4rem 0; }
+  label { display: grid; gap: .3rem; font-weight: 600; font-size: .92rem; }
+  input { padding: .55rem .7rem; border: 1px solid #b9a9a3; border-radius: 8px; font: inherit; }
+  :focus-visible { outline: 3px solid #b3121a; outline-offset: 2px; }
+  .card { border: 1px solid #e3d9d4; border-radius: 14px; padding: 1.1rem 1.3rem; margin: 1rem 0; background: #fff; }
+  .status { font-size: 1.35rem; font-weight: 800; }
+  .behind, .at-risk { color: #b3121a; } .close { color: #9a6200; } .on-track { color: #146c2e; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; }
+  th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid #e3d9d4; }
+  td:last-child, th:last-child { text-align: right; }
+  .warn { background: #fbe4e1; border-radius: 8px; padding: .6rem .9rem; }
+  .bar { height: 14px; background: #f0e7e2; border-radius: 999px; overflow: hidden; }
+  .bar > div { height: 100%; background: #d81e26; }
+</style>
+</head>
+<body>
+<main>
+  <h1>College Savings Planner</h1>
+  <p class="sub">Projects future college costs and savings growth against a coverage target. Sample data only — an illustrative estimate, not financial advice.</p>
+
+  <form id="plan" aria-label="College savings inputs"></form>
+  <p id="error" role="alert" hidden></p>
+  <section id="results" aria-live="polite" aria-label="Projection results"></section>
+</main>
+<script>
+const FIELDS = [
+  ["childAge", "Child's age", 1], ["collegeStartAge", "College start age", 1],
+  ["yearsInCollege", "Years in college", 1],
+  ["currentAnnualCostCents", "Annual cost today ($)", 100],
+  ["costInflationPct", "Cost inflation (%/yr)", 1],
+  ["currentSavingsCents", "Already saved ($)", 100],
+  ["monthlyContributionCents", "Monthly contribution ($)", 100],
+  ["annualStepUpPct", "Contribution step-up (%/yr)", 1],
+  ["annualReturnPct", "Assumed return (%/yr)", 1],
+  ["targetCoveragePct", "Target coverage (%)", 1],
+  ["otherFundingCents", "Other funding — grants/family ($)", 100],
+];
+const money = (c) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const STATUS = { "on-track": "On track", close: "Close", behind: "Behind", "at-risk": "At risk" };
+let plan = null;
+
+async function analyze() {
+  const err = document.getElementById("error");
+  try {
+    const r = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(plan) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(Object.values(d.fields || {}).join("; ") || d.error);
+    err.hidden = true;
+    render(d);
+  } catch (e) {
+    err.textContent = e.message;
+    err.hidden = false;
+  }
+}
+
+function render({ analysis: a, coverageLevels, sensitivity }) {
+  const pct = Math.min(100, a.fundedRatioPct);
+  document.getElementById("results").innerHTML = `
+    <div class="card">
+      <p class="status ${a.status}">${STATUS[a.status]} — ${a.fundedRatioPct}% funded</p>
+      <div class="bar" role="img" aria-label="Funded ratio ${a.fundedRatioPct} percent"><div style="width:${pct}%"></div></div>
+      <ul>
+        <li>Future cost (${plan.yearsInCollege} years): <strong>${money(a.totalFutureCostCents)}</strong> vs ${money(a.totalInTodaysDollarsCents)} in today's dollars</li>
+        <li>Savings target (${plan.targetCoveragePct}% coverage, after other funding): <strong>${money(a.targetCents)}</strong></li>
+        <li>Projected savings at college start: <strong>${money(a.projectedSavingsCents)}</strong> (${money(a.contributedCents)} contributed, ${money(a.growthCents)} growth)</li>
+        <li>${a.gapCents > 0 ? `Gap: <strong>${money(a.gapCents)}</strong>` : `Surplus: <strong>${money(a.surplusCents)}</strong>`}</li>
+        <li>Required monthly contribution: <strong>${a.requiredMonthlyCents === null ? "no time left — lump sum needed" : money(a.requiredMonthlyCents) + "/month"}</strong>${a.extraMonthlyNeededCents > 0 ? ` (${money(a.extraMonthlyNeededCents)} more than now)` : ""}</li>
+      </ul>
+      ${a.warnings.map((w) => `<p class="warn">${w}</p>`).join("")}
+    </div>
+    <div class="card">
+      <h2>Projected cost by college year</h2>
+      <table><thead><tr><th scope="col">Year</th><th scope="col">Age</th><th scope="col">Cost</th></tr></thead>
+      <tbody>${a.yearCosts.map((y) => `<tr><th scope="row">Year ${y.year}</th><td>${y.childAge}</td><td>${money(y.costCents)}</td></tr>`).join("")}</tbody></table>
+    </div>
+    <div class="card">
+      <h2>Coverage levels</h2>
+      <table><thead><tr><th scope="col">Pre-fund</th><th scope="col">Target</th><th scope="col">Funded</th><th scope="col">Required/month</th></tr></thead>
+      <tbody>${coverageLevels.map((l) => `<tr><th scope="row">${l.coveragePct}%</th><td>${money(l.targetCents)}</td><td>${l.fundedRatioPct}% (${STATUS[l.status]})</td><td>${l.requiredMonthlyCents === null ? "—" : money(l.requiredMonthlyCents)}</td></tr>`).join("")}</tbody></table>
+    </div>
+    <div class="card">
+      <h2>What changes the answer?</h2>
+      <table><thead><tr><th scope="col">Scenario</th><th scope="col">Gap</th><th scope="col">Funded</th></tr></thead>
+      <tbody>${sensitivity.map((s) => `<tr><th scope="row">${s.label}</th><td>${money(s.gapCents)}</td><td>${s.fundedRatioPct}%</td></tr>`).join("")}</tbody></table>
+      <p>${a.disclaimer}</p>
+    </div>`;
+}
+
+fetch("/api/defaults").then((r) => r.json()).then(({ defaultPlan }) => {
+  plan = defaultPlan;
+  const form = document.getElementById("plan");
+  for (const [field, label, scale] of FIELDS) {
+    const wrap = document.createElement("label");
+    wrap.textContent = label;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = scale === 100 ? "10" : "0.1";
+    input.value = plan[field] / scale;
+    input.addEventListener("input", () => {
+      plan[field] = scale === 100 ? Math.round(Number(input.value) * 100) : Number(input.value);
+      analyze();
+    });
+    wrap.appendChild(input);
+    form.appendChild(wrap);
+  }
+  analyze();
+});
+</script>
+</body>
+</html>
